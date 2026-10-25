@@ -25,7 +25,7 @@ build-backend = "setuptools.build_meta"
 extraPaths = ["src/streamlit_feelcycle"]
 
 [tool.uv.sources]
-feelpycle = { path = "packages/feelpycle-0.1.1-py3-none-any.whl" }
+feelpycle = { path = "packages/feelpycle-0.1.2-py3-none-any.whl" }
 
 [dependency-groups]
 dev = [
