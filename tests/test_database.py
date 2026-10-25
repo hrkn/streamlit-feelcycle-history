@@ -171,6 +171,39 @@ def test_download_db_failures() -> None:
             db.download_db(local_engine)
 
 
+def test_send_batch_success() -> None:
+    # _send_batch で 1回のリクエストに batch がまとめて送信されることを検証
+    mock_client = unittest.mock.MagicMock()
+    mock_response = unittest.mock.MagicMock()
+    mock_response.json.return_value = {
+        "success": True,
+        "result": [{"success": True}, {"success": True}],
+    }
+    mock_response.raise_for_status = unittest.mock.MagicMock()
+    mock_client.post.return_value = mock_response
+
+    batch_items = [
+        {"sql": "INSERT INTO dummy VALUES (1);", "params": []},
+        {"sql": "INSERT INTO dummy2 VALUES (2);", "params": []},
+    ]
+    log_info = [
+        ("dummy", 1, "INSERT INTO dummy VALUES (1);"),
+        ("dummy2", 2, "INSERT INTO dummy2 VALUES (2);"),
+    ]
+
+    with unittest.mock.patch(
+        "httpx.Client",
+        return_value=unittest.mock.MagicMock(
+            __enter__=unittest.mock.MagicMock(return_value=mock_client)
+        ),
+    ):
+        db._send_batch(batch_items, log_info)
+
+    assert mock_client.post.call_count == 1
+    call_args = mock_client.post.call_args
+    assert call_args.kwargs["json"] == {"batch": batch_items}
+
+
 def test_send_batch_failure() -> None:
     # _send_batch で success が False の場合のエラー分岐をカバー
     mock_client = unittest.mock.MagicMock()
@@ -189,6 +222,38 @@ def test_send_batch_failure() -> None:
             __enter__=unittest.mock.MagicMock(return_value=mock_client)
         ),
     ):
+        db._send_batch(
+            [{"sql": "INSERT INTO dummy VALUES (1);"}],
+            [("dummy", 1, "INSERT INTO dummy VALUES (1);")],
+        )
+
+
+def test_send_batch_failure_unknown_error() -> None:
+    # _send_batch で success が False かつ errors が空の場合のエラー分岐をカバー
+    mock_client = unittest.mock.MagicMock()
+    mock_response = unittest.mock.MagicMock()
+    mock_response.json.return_value = {
+        "success": False,
+        "errors": [],
+    }
+    mock_response.raise_for_status = unittest.mock.MagicMock()
+    mock_client.post.return_value = mock_response
+
+    with unittest.mock.patch(
+        "httpx.Client",
+        return_value=unittest.mock.MagicMock(
+            __enter__=unittest.mock.MagicMock(return_value=mock_client)
+        ),
+    ):
+        db._send_batch(
+            [{"sql": "INSERT INTO dummy VALUES (1);"}],
+            [("dummy", 1, "INSERT INTO dummy VALUES (1);")],
+        )
+
+
+def test_send_batch_exception() -> None:
+    # _send_batch で例外が発生した場合のエラーハンドリングをカバー
+    with unittest.mock.patch("httpx.Client", side_effect=Exception("Connection error")):
         db._send_batch(
             [{"sql": "INSERT INTO dummy VALUES (1);"}],
             [("dummy", 1, "INSERT INTO dummy VALUES (1);")],

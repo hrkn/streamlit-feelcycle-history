@@ -224,26 +224,27 @@ def _send_batch(batch: list, log_info_list: list) -> None:
     url = f"{base_url}/query"
 
     LOGGER.debug(
-        f"Starting sync of {len(batch)} queries to Remote D1 using persistent connection pool..."
+        f"Starting sync of {len(batch)} queries to Remote D1 using batch API..."
     )
     try:
-        with httpx.Client(timeout=10.0) as client:
-            for (table, pk, sql), item in zip(log_info_list, batch):
+        with httpx.Client(timeout=30.0) as client:
+            for table, pk, sql in log_info_list:
                 LOGGER.debug(
-                    f"Sending SQL to Remote D1: Table={table}, PrimaryKey={pk}, SQL={sql}"
+                    f"Batch queued SQL: Table={table}, PrimaryKey={pk}, SQL={sql}"
                 )
-                response = client.post(url, headers=headers, json=item)
-                response.raise_for_status()
+            payload = {"batch": batch}
+            response = client.post(url, headers=headers, json=payload)
+            response.raise_for_status()
 
-                data = response.json()
-                if not data.get("success", False):
-                    errors = data.get("errors", [])
-                    err_msg = (
-                        errors[0].get("message", "Unknown error")
-                        if errors
-                        else "Unknown D1 API error"
-                    )
-                    print(f"Sync to D1 failed for query {sql}: {err_msg}")
+            data = response.json()
+            if not data.get("success", False):
+                errors = data.get("errors", [])
+                err_msg = (
+                    errors[0].get("message", "Unknown error")
+                    if errors
+                    else "Unknown D1 API error"
+                )
+                print(f"Sync to D1 batch failed: {err_msg}")
     except Exception as e:
         print(f"Error syncing to D1: {e}")
 

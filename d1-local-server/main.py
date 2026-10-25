@@ -203,7 +203,10 @@ class Default(WorkerEntrypoint):
                         status=400,
                     )
 
-                queries = [body_py]
+                if isinstance(body_py, dict) and "batch" in body_py:
+                    queries = body_py["batch"]
+                else:
+                    queries = [body_py]
 
                 query_results = []
                 for q in queries:

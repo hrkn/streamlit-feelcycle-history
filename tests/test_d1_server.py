@@ -1,5 +1,3 @@
-import os
-
 import requests
 
 PORT = 8787
@@ -50,6 +48,24 @@ def test_d1_server_query_with_valid_auth() -> None:
     assert res.status_code == 200
     data = res.json()
     assert data.get("success") is True
+
+
+def test_d1_server_query_batch_with_valid_auth() -> None:
+    # 正しい Bearer トークンでバッチクエリ実行した場合は正常に 200 が返り、result配列に各結果が含まれること
+    url = f"{BASE_URL}/accounts/{ACCOUNT_ID}/d1/database/{DATABASE_ID}/query"
+    payload = {
+        "batch": [
+            {"sql": "SELECT 1 as num;"},
+            {"sql": "SELECT 2 as num;"},
+        ]
+    }
+    headers = {"Authorization": f"Bearer {VALID_TOKEN}"}
+    res = requests.post(url, headers=headers, json=payload, timeout=15.0)
+
+    assert res.status_code == 200
+    data = res.json()
+    assert data.get("success") is True
+    assert len(data.get("result", [])) == 2
 
 
 def test_d1_server_export_without_auth() -> None:
