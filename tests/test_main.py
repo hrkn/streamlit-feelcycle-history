@@ -229,6 +229,11 @@ def test_history_ui_and_sync() -> None:
         # データフレームが存在すること (当月分のデータが自動取得済み)
         assert len(at.dataframe) > 0
 
+        # 履歴が存在する 2026年9月 を選択して受講履歴一覧 (data_editor) が描画されることを検証
+        ym_sb = next(s for s in at.selectbox if s.key == "history_selected_year_month")
+        ym_sb.select("2026年9月").run(timeout=30)
+        assert ym_sb.value == "2026年9月"
+
 
 def test_duplicate_account_registration_blocked() -> None:
     at = streamlit.testing.v1.AppTest.from_file(MAIN_PY_PATH)

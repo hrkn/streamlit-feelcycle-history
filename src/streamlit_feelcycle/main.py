@@ -748,7 +748,41 @@ else:
             # 受講履歴一覧テーブル
             if histories:
                 styled_df = history.style_monthly_histories(histories)
-                st.dataframe(styled_df, width="stretch", hide_index=True)
+                disabled_cols = [
+                    col for col in styled_df.data.columns if col != "集計対象外"
+                ]
+                editor_key = f"history_data_editor_{selected_year}_{selected_month}"
+                edited_df = st.data_editor(
+                    styled_df,
+                    width="stretch",
+                    hide_index=True,
+                    disabled=disabled_cols,
+                    column_config={
+                        "集計対象外": st.column_config.CheckboxColumn(
+                            "集計対象外",
+                            default=False,
+                        ),
+                    },
+                    key=editor_key,
+                )
+                if "集計対象外" in edited_df.columns:
+                    updated_any = False
+                    edited_values = edited_df["集計対象外"].tolist()
+                    with sqlalchemy.orm.Session(database.local_engine) as session:
+                        for orig_row, new_val in zip(histories, edited_values):
+                            new_bool = bool(new_val)
+                            if bool(orig_row.get("集計対象外", False)) != new_bool:
+                                history.update_lesson_history_excluded(
+                                    orig_row["_id"],
+                                    web_account_ids,
+                                    new_bool,
+                                    session,
+                                )
+                                updated_any = True
+                    if updated_any:
+                        st.session_state.pop(editor_key, None)
+                        st.session_state.first_lesson_ym = None
+                        st.rerun()
             else:
                 st.info(f"{selected_year}年{selected_month}月の受講履歴はありません。")
 

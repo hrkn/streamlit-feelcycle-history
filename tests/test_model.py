@@ -140,6 +140,7 @@ def test_lesson_and_history(session: sqlalchemy.orm.Session) -> None:
     assert db_history.lesson.program.name == "BB2 MLN 2"
     assert db_history.lesson.updated_at is not None
     assert db_history.is_absent is False
+    assert db_history.is_excluded is False
 
 
 def test_web_account_history_update_crud(

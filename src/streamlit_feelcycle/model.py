@@ -163,6 +163,9 @@ class LessonHistory(Base):
     is_absent: sqlalchemy.orm.Mapped[bool] = sqlalchemy.orm.mapped_column(
         nullable=False, default=False
     )
+    is_excluded: sqlalchemy.orm.Mapped[bool] = sqlalchemy.orm.mapped_column(
+        nullable=False, default=False
+    )
 
     # Relationships
     web_account: sqlalchemy.orm.Mapped["WebAccount"] = sqlalchemy.orm.relationship(

@@ -1852,3 +1852,115 @@ def test_get_monthly_history_counts(session: sqlalchemy.orm.Session) -> None:
     assert res_filled_desc[2] == {"YearMonth": "2026/09", "count": 2}
     assert res_filled_desc[3] == {"YearMonth": "2026/08", "count": 1}
     assert res_filled_desc[4] == {"YearMonth": "2026/07", "count": 0}
+
+
+def test_update_lesson_history_excluded_and_filtering(
+    session: sqlalchemy.orm.Session,
+) -> None:
+    member = model.Member(name="Exclude Test User")
+    session.add(member)
+    session.flush()
+
+    wa = model.WebAccount(email="exclude@example.com", member_id=member.id, icon="🚴")
+    session.add(wa)
+    session.flush()
+
+    prog = model.Program(name="BB2 Exclude", background_color="#000", text_color="#fff")
+    session.add(prog)
+    session.flush()
+
+    l1 = model.Lesson(
+        sid="exc_sid_1",
+        store_id=1,
+        store_name="新宿",
+        instructor_id_1=10,
+        instructor_name_1="InstA",
+        start_at=datetime.datetime(2026, 7, 10, 10, 0),
+        end_at=datetime.datetime(2026, 7, 10, 10, 45),
+        program_id=prog.id,
+    )
+    l2 = model.Lesson(
+        sid="exc_sid_2",
+        store_id=2,
+        store_name="銀座",
+        instructor_id_1=20,
+        instructor_name_1="InstB",
+        start_at=datetime.datetime(2026, 8, 15, 12, 0),
+        end_at=datetime.datetime(2026, 8, 15, 12, 45),
+        program_id=prog.id,
+    )
+    session.add_all([l1, l2])
+    session.flush()
+
+    h1 = model.LessonHistory(
+        web_account_id=wa.id,
+        lesson_sid=l1.sid,
+        bike_number="1",
+        ticket_type="マンスリー",
+        is_absent=False,
+        is_excluded=False,
+    )
+    h2 = model.LessonHistory(
+        web_account_id=wa.id,
+        lesson_sid=l2.sid,
+        bike_number="2",
+        ticket_type="マンスリー",
+        is_absent=False,
+        is_excluded=False,
+    )
+    session.add_all([h1, h2])
+    session.commit()
+
+    # 異常系: 存在しないID
+    with pytest.raises(ValueError):
+        history.update_lesson_history_excluded(99999, [wa.id], True, session)
+
+    # 異常系: 権限のないweb_account_ids
+    with pytest.raises(PermissionError):
+        history.update_lesson_history_excluded(h1.id, [wa.id + 999], True, session)
+
+    # h1 (2026/07) を集計対象外に更新
+    history.update_lesson_history_excluded(h1.id, [wa.id], True, session)
+    session.refresh(h1)
+    assert h1.is_excluded is True
+
+    # 1. 一覧取得 (get_monthly_histories_from_db) には表示され、集計対象外フラグが True であること
+    rows_jul = history.get_monthly_histories_from_db(wa.id, 2026, 7, session)
+    assert len(rows_jul) == 1
+    assert rows_jul[0]["_id"] == h1.id
+    assert rows_jul[0]["集計対象外"] is True
+
+    styler = history.style_monthly_histories(rows_jul)
+    assert "_id" not in styler.data.columns
+    assert "集計対象外" in styler.data.columns
+
+    # 2. 各種集計からは h1 が除外され、h2 (2026/08) のみがカウントされること
+    summary_jul = history.get_monthly_summary(wa.id, 2026, 7, session)
+    assert summary_jul["monthly_count"] == 0
+    assert summary_jul["total_count"] == 1
+
+    assert history.get_total_lesson_count([wa.id], session) == 1
+    assert history.get_total_lesson_count([wa.id], session, year=2026, month=7) == 0
+
+    inst_sum = history.get_instructor_summary([wa.id], session)
+    assert len(inst_sum) == 1
+    assert inst_sum[0]["Instructor"] == "InstB"
+
+    prog_sum = history.get_program_summary([wa.id], session)
+    assert len(prog_sum) == 1
+    assert prog_sum[0]["count"] == 1
+    assert prog_sum[0]["First taken"] == "2026/08/15"
+
+    studio_sum = history.get_studio_summary([wa.id], session)
+    assert len(studio_sum) == 1
+    assert studio_sum[0]["Studio"] == "銀座"
+
+    monthly_counts = history.get_monthly_history_counts([wa.id], session)
+    assert monthly_counts == [{"YearMonth": "2026/08", "count": 1}]
+
+    first_ym = history.get_first_lesson_year_month(None, [wa.id], session)
+    assert first_ym == (2026, 8)
+
+    # 3. 再度集計対象に戻せること
+    history.update_lesson_history_excluded(h1.id, [wa.id], False, session)
+    assert history.get_total_lesson_count([wa.id], session) == 2

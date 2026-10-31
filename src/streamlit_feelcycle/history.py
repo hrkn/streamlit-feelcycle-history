@@ -421,6 +421,7 @@ def get_monthly_histories_from_db(
             )
         result.append(
             {
+                "_id": h.id,
                 "アカウント": acc_icon,
                 "受講日": h.lesson.start_at.strftime("%Y/%m/%d"),
                 "開始時刻": h.lesson.start_at.strftime("%H:%M"),
@@ -431,6 +432,7 @@ def get_monthly_histories_from_db(
                 "バイク": h.bike_number,
                 "チケット": h.ticket_type or "-",
                 "状態": "キャンセル/欠席" if h.is_absent else "受講済",
+                "集計対象外": bool(h.is_excluded),
                 "_background_color": prog.background_color if prog else None,
                 "_text_color": prog.text_color if prog else None,
             }
@@ -449,7 +451,7 @@ def style_monthly_histories(
     bg_colors = df.get("_background_color", [None] * len(df)).tolist()
     text_colors = df.get("_text_color", [None] * len(df)).tolist()
     display_df = df.drop(
-        columns=["_background_color", "_text_color"],
+        columns=["_id", "_background_color", "_text_color"],
         errors="ignore",
     )
 
@@ -476,6 +478,7 @@ def get_monthly_summary(
     stmt_total = sqlalchemy.select(sqlalchemy.func.count(model.LessonHistory.id)).where(
         model.LessonHistory.web_account_id.in_(ids),
         model.LessonHistory.is_absent.is_(False),
+        model.LessonHistory.is_excluded.is_(False),
         *get_valid_lesson_history_filters(),
     )
     db_total_count = session.scalar(stmt_total) or 0
@@ -501,6 +504,7 @@ def get_monthly_summary(
         .where(
             model.LessonHistory.web_account_id.in_(ids),
             model.LessonHistory.is_absent.is_(False),
+            model.LessonHistory.is_excluded.is_(False),
             model.Lesson.start_at >= start_date,
             model.Lesson.start_at < end_date,
             *get_valid_lesson_history_filters(),
@@ -568,6 +572,7 @@ def get_first_lesson_year_month(
                     .where(
                         model.LessonHistory.web_account_id.in_(ids),
                         model.LessonHistory.is_absent.is_(False),
+                        model.LessonHistory.is_excluded.is_(False),
                         *get_valid_lesson_history_filters(),
                     )
                 )
@@ -642,6 +647,7 @@ def get_total_lesson_count(
         .where(
             model.LessonHistory.web_account_id.in_(web_account_ids),
             model.LessonHistory.is_absent.is_(False),
+            model.LessonHistory.is_excluded.is_(False),
             *get_valid_lesson_history_filters(),
         )
     )
@@ -682,6 +688,7 @@ def get_instructor_summary(
     filters = [
         model.LessonHistory.web_account_id.in_(web_account_ids),
         model.LessonHistory.is_absent.is_(False),
+        model.LessonHistory.is_excluded.is_(False),
         *get_valid_lesson_history_filters(),
     ]
     if year is not None and month is not None:
@@ -775,6 +782,7 @@ def get_program_summary(
         .where(
             model.LessonHistory.web_account_id.in_(web_account_ids),
             model.LessonHistory.is_absent.is_(False),
+            model.LessonHistory.is_excluded.is_(False),
             *get_valid_lesson_history_filters(),
         )
         .group_by(
@@ -844,6 +852,7 @@ def get_studio_summary(
         .where(
             model.LessonHistory.web_account_id.in_(web_account_ids),
             model.LessonHistory.is_absent.is_(False),
+            model.LessonHistory.is_excluded.is_(False),
             *get_valid_lesson_history_filters(),
         )
         .group_by(model.Lesson.store_name)
@@ -901,6 +910,7 @@ def get_monthly_history_counts(
     filters = [
         model.LessonHistory.web_account_id.in_(web_account_ids),
         model.LessonHistory.is_absent.is_(False),
+        model.LessonHistory.is_excluded.is_(False),
         *get_valid_lesson_history_filters(),
     ]
     ym_expr = sqlalchemy.func.strftime("%Y/%m", model.Lesson.start_at).label(
@@ -1008,4 +1018,23 @@ def update_web_account_icon(
         )
 
     account.icon = icon
+    session.commit()
+
+
+def update_lesson_history_excluded(
+    history_id: int,
+    web_account_ids: typing.Sequence[int],
+    is_excluded: bool,
+    session: sqlalchemy.orm.Session,
+) -> None:
+    """指定された受講履歴レコードの集計対象外フラグを更新する。"""
+    history_record = session.get(model.LessonHistory, history_id)
+    if history_record is None:
+        raise ValueError(f"LessonHistory with id {history_id} not found.")
+    if history_record.web_account_id not in web_account_ids:
+        raise PermissionError(
+            f"LessonHistory {history_id} does not belong to allowed web_accounts."
+        )
+
+    history_record.is_excluded = is_excluded
     session.commit()

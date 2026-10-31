@@ -61,6 +61,7 @@ CREATE TABLE IF NOT EXISTS lesson_histories (
     bike_number VARCHAR(20) NOT NULL,
     ticket_type VARCHAR(100),
     is_absent BOOLEAN NOT NULL DEFAULT 0,
+    is_excluded BOOLEAN NOT NULL DEFAULT 0,
     FOREIGN KEY (web_account_id) REFERENCES web_accounts (id),
     FOREIGN KEY (lesson_sid) REFERENCES lessons (sid)
 );
