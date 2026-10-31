@@ -186,6 +186,38 @@ def _extract_colors_from_calendar(
     return None, None
 
 
+def _delete_removed_monthly_histories(
+    web_account_id: int,
+    year: int,
+    month: int,
+    fetched_sids: set[str],
+    session: sqlalchemy.orm.Session,
+) -> int:
+    """指定年月のDB上の受講履歴のうち、API取得結果(fetched_sids)に含まれないものを削除する。"""
+    start_date = datetime.datetime(year, month, 1, 0, 0, 0)
+    if month == 12:
+        end_date = datetime.datetime(year + 1, 1, 1, 0, 0, 0)
+    else:
+        end_date = datetime.datetime(year, month + 1, 1, 0, 0, 0)
+
+    stmt = (
+        sqlalchemy.select(model.LessonHistory)
+        .join(model.Lesson, model.LessonHistory.lesson_sid == model.Lesson.sid)
+        .where(
+            model.LessonHistory.web_account_id == web_account_id,
+            model.Lesson.start_at >= start_date,
+            model.Lesson.start_at < end_date,
+        )
+    )
+    existing_histories = session.scalars(stmt).all()
+    deleted_count = 0
+    for history_record in existing_histories:
+        if history_record.lesson_sid not in fetched_sids:
+            session.delete(history_record)
+            deleted_count += 1
+    return deleted_count
+
+
 def fetch_and_save_monthly_history(
     account: feelpycle.api.Account,
     web_account_id: int,
@@ -202,6 +234,11 @@ def fetch_and_save_monthly_history(
         return None
 
     if not month_history:
+        deleted = _delete_removed_monthly_histories(
+            web_account_id, year, month, set(), session
+        )
+        if deleted > 0:
+            session.commit()
         return None
 
     if store_name_to_id is None:
@@ -332,6 +369,10 @@ def fetch_and_save_monthly_history(
             history.ticket_type = lesson_info.ticket_name
             history.is_absent = is_absent
 
+    fetched_sids = {lesson_info.sid for lesson_info in month_history.lesson_info}
+    _delete_removed_monthly_histories(
+        web_account_id, year, month, fetched_sids, session
+    )
     session.commit()
     return month_history
 

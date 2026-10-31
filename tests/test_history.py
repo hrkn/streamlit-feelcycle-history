@@ -1964,3 +1964,154 @@ def test_update_lesson_history_excluded_and_filtering(
     # 3. 再度集計対象に戻せること
     history.update_lesson_history_excluded(h1.id, [wa.id], False, session)
     assert history.get_total_lesson_count([wa.id], session) == 2
+
+
+def test_fetch_and_save_monthly_history_deletes_removed_records(
+    session: sqlalchemy.orm.Session,
+) -> None:
+    """API取得結果から消えた受講履歴がDB(LessonHistory)から削除されることを検証する。"""
+    member = model.Member(name="Delete Sync User")
+    session.add(member)
+    session.flush()
+    wa1 = model.WebAccount(email="delsync1@example.com", member_id=member.id, icon="🚴")
+    wa2 = model.WebAccount(email="delsync2@example.com", member_id=member.id, icon="🚲")
+    session.add_all([wa1, wa2])
+    session.commit()
+
+    # 初回同期 (2026年9月: lesson_sid_001, lesson_sid_002 の2件)
+    mock_account = unittest.mock.MagicMock()
+    mock_account.get_lesson_history.return_value = create_dummy_month_history()
+    history.fetch_and_save_monthly_history(mock_account, wa1.id, 2026, 9, session)
+
+    # 別月(2026年12月)と別アカウント(wa2の2026年9月)の履歴も用意
+    prog = session.scalars(sqlalchemy.select(model.Program)).first()
+    assert prog is not None
+    lesson_dec = model.Lesson(
+        sid="lesson_sid_dec",
+        store_id=1,
+        store_name="新宿",
+        instructor_id_1=101,
+        instructor_name_1="Anna",
+        start_at=datetime.datetime(2026, 12, 10, 10, 0),
+        end_at=datetime.datetime(2026, 12, 10, 10, 45),
+        program_id=prog.id,
+    )
+    session.add(lesson_dec)
+    session.flush()
+
+    h_wa1_dec = model.LessonHistory(
+        web_account_id=wa1.id,
+        lesson_sid="lesson_sid_dec",
+        bike_number="10",
+        ticket_type="マンスリー30",
+        is_absent=False,
+    )
+    h_wa2_sep = model.LessonHistory(
+        web_account_id=wa2.id,
+        lesson_sid="lesson_sid_002",
+        bike_number="8",
+        ticket_type="マンスリー30",
+        is_absent=False,
+    )
+    session.add_all([h_wa1_dec, h_wa2_sep])
+    session.commit()
+
+    # 1. APIエラー発生時は既存の履歴が削除されないこと
+    mock_account.get_lesson_history.side_effect = RuntimeError("Temporary API Error")
+    res_err = history.fetch_and_save_monthly_history(
+        mock_account, wa1.id, 2026, 9, session
+    )
+    assert res_err is None
+    wa1_sep_histories = session.scalars(
+        sqlalchemy.select(model.LessonHistory)
+        .join(model.Lesson)
+        .where(
+            model.LessonHistory.web_account_id == wa1.id,
+            model.Lesson.start_at >= datetime.datetime(2026, 9, 1),
+            model.Lesson.start_at < datetime.datetime(2026, 10, 1),
+        )
+    ).all()
+    assert len(wa1_sep_histories) == 2
+
+    # 2. lesson_sid_002 がAPI履歴から消え、lesson_sid_001 のみになった場合
+    mock_account.get_lesson_history.side_effect = None
+    partial_mh = create_dummy_month_history()
+    partial_mh.lesson_info = [partial_mh.lesson_info[0]]  # lesson_sid_001 のみ
+    mock_account.get_lesson_history.return_value = partial_mh
+
+    res_partial = history.fetch_and_save_monthly_history(
+        mock_account, wa1.id, 2026, 9, session
+    )
+    assert res_partial is not None
+
+    wa1_sep_after = session.scalars(
+        sqlalchemy.select(model.LessonHistory)
+        .join(model.Lesson)
+        .where(
+            model.LessonHistory.web_account_id == wa1.id,
+            model.Lesson.start_at >= datetime.datetime(2026, 9, 1),
+            model.Lesson.start_at < datetime.datetime(2026, 10, 1),
+        )
+    ).all()
+    assert len(wa1_sep_after) == 1
+    assert wa1_sep_after[0].lesson_sid == "lesson_sid_001"
+
+    # Lessonマスタ自体は残っていること
+    assert session.get(model.Lesson, "lesson_sid_002") is not None
+    # 別アカウント(wa2)の同月履歴と、wa1の別月(12月)履歴は残っていること
+    wa2_histories = session.scalars(
+        sqlalchemy.select(model.LessonHistory).where(
+            model.LessonHistory.web_account_id == wa2.id
+        )
+    ).all()
+    assert len(wa2_histories) == 1
+    wa1_dec_histories = session.scalars(
+        sqlalchemy.select(model.LessonHistory)
+        .join(model.Lesson)
+        .where(
+            model.LessonHistory.web_account_id == wa1.id,
+            model.Lesson.start_at >= datetime.datetime(2026, 12, 1),
+            model.Lesson.start_at < datetime.datetime(2027, 1, 1),
+        )
+    ).all()
+    assert len(wa1_dec_histories) == 1
+
+    # 3. 対象月(9月)のAPI取得結果が空リスト(lesson_info=[])になった場合、全削除されること
+    empty_mh = feelpycle.api.MonthHistory(
+        summary_count=50,
+        member_count=0,
+        ticket_count=0,
+        lesson_info=[],
+    )
+    mock_account.get_lesson_history.return_value = empty_mh
+    res_empty = history.fetch_and_save_monthly_history(
+        mock_account, wa1.id, 2026, 9, session
+    )
+    assert res_empty is not None
+    wa1_sep_empty = session.scalars(
+        sqlalchemy.select(model.LessonHistory)
+        .join(model.Lesson)
+        .where(
+            model.LessonHistory.web_account_id == wa1.id,
+            model.Lesson.start_at >= datetime.datetime(2026, 9, 1),
+            model.Lesson.start_at < datetime.datetime(2026, 10, 1),
+        )
+    ).all()
+    assert len(wa1_sep_empty) == 0
+
+    # 4. 対象月(12月)のAPI取得結果が None になった場合も、対象月の履歴が全削除されること
+    mock_account.get_lesson_history.return_value = None
+    res_none = history.fetch_and_save_monthly_history(
+        mock_account, wa1.id, 2026, 12, session
+    )
+    assert res_none is None
+    wa1_dec_after = session.scalars(
+        sqlalchemy.select(model.LessonHistory)
+        .join(model.Lesson)
+        .where(
+            model.LessonHistory.web_account_id == wa1.id,
+            model.Lesson.start_at >= datetime.datetime(2026, 12, 1),
+            model.Lesson.start_at < datetime.datetime(2027, 1, 1),
+        )
+    ).all()
+    assert len(wa1_dec_after) == 0
