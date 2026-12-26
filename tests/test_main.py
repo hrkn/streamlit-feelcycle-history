@@ -107,6 +107,9 @@ def test_login_and_registration() -> None:
     mock_mypage.store = ["RPG"]
     mock_mypage.member_type = "マンスリー30"
     mock_account_instance.mypage.return_value = mock_mypage
+    mock_account_instance.get_user_info.return_value = feelpycle.api.UserInfoResponse(
+        cmeid=300001
+    )
     mock_account_instance.get_first_lesson_date.return_value = datetime.datetime(
         2024, 1, 1, 10, 0
     )
@@ -136,6 +139,7 @@ def test_login_and_registration() -> None:
             assert web_account is not None
             assert web_account.member.name == "Charlie"
             assert web_account.icon == "🚴"
+            assert web_account.cmeid == 300001
 
 
 def test_history_ui_and_sync() -> None:
@@ -152,6 +156,9 @@ def test_history_ui_and_sync() -> None:
     mock_mypage.store = ["SJK"]
     mock_mypage.member_type = "マンスリー"
     mock_account_instance.mypage.return_value = mock_mypage
+    mock_account_instance.get_user_info.return_value = feelpycle.api.UserInfoResponse(
+        cmeid=100001
+    )
 
     instructor = feelpycle.api.Instructor(id=101, name="Anna")
     prog_search = feelpycle.api.ProgramSearch(id=1, name="BB2 MLN 2")
@@ -191,6 +198,15 @@ def test_history_ui_and_sync() -> None:
         at.button[0].click().run(timeout=30)
 
         assert at.session_state.logged_in
+        # 既存アカウントのログイン時に cmeid が保存されていること
+        with sqlalchemy.orm.Session(db.get_local_engine()) as session:
+            alice_wa = session.scalars(
+                sqlalchemy.select(model.WebAccount).where(
+                    model.WebAccount.email == "alice@example.com"
+                )
+            ).first()
+            assert alice_wa is not None
+            assert alice_wa.cmeid == 100001
         # 受講履歴ヘッダーが表示されていること
         assert any("受講履歴" in s.value for s in at.subheader)
 
@@ -248,6 +264,9 @@ def test_duplicate_account_registration_blocked() -> None:
     mock_mypage.store = ["RPG"]
     mock_mypage.member_type = "マンスリー"
     mock_account_instance.mypage.return_value = mock_mypage
+    mock_account_instance.get_user_info.return_value = feelpycle.api.UserInfoResponse(
+        cmeid=100001
+    )
 
     with unittest.mock.patch(
         "feelpycle.api.Account", return_value=mock_account_instance
@@ -276,6 +295,58 @@ def test_duplicate_account_registration_blocked() -> None:
 
         # 「既に連携済みのアカウントです。」のエラーが表示されること
         assert any("既に連携済みのアカウントです。" in e.value for e in at.error)
+
+
+def test_add_account_saves_cmeid() -> None:
+    at = streamlit.testing.v1.AppTest.from_file(MAIN_PY_PATH)
+
+    mock_account_instance = unittest.mock.MagicMock()
+    mock_account_instance.login.return_value = True
+    mock_account_instance.get_first_lesson_date.return_value = datetime.datetime(
+        2024, 1, 1, 10, 0
+    )
+    mock_mypage = unittest.mock.MagicMock()
+    mock_mypage.member_name = "Alice"
+    mock_mypage.store = ["RPG"]
+    mock_mypage.member_type = "マンスリー"
+    mock_account_instance.mypage.return_value = mock_mypage
+    mock_account_instance.get_user_info.side_effect = [
+        feelpycle.api.UserInfoResponse(cmeid=100001),
+        feelpycle.api.UserInfoResponse(cmeid=200002),
+    ]
+
+    added_email = "alice_added@example.com"
+    with unittest.mock.patch(
+        "feelpycle.api.Account", return_value=mock_account_instance
+    ):
+        at.run(timeout=30)
+        # Aliceでログイン
+        at.text_input[0].input("alice@example.com")
+        at.text_input[1].input("password123")
+        at.button[0].click().run(timeout=30)
+
+        assert at.session_state.logged_in
+
+        # 「➕ アカウント追加」ボタンをクリックしてダイアログを開く
+        add_btn = next(b for b in at.sidebar.button if "アカウント追加" in b.label)
+        add_btn.click().run(timeout=30)
+
+        at.text_input[0].input(added_email)
+        at.text_input[1].input("password123")
+
+        new_add_btn = next(b for b in at.sidebar.button if "アカウント追加" in b.label)
+        submit_btn = next(b for b in at.button if "追加して履歴を同期" in b.label)
+        new_add_btn.click()
+        submit_btn.click().run(timeout=30)
+
+        with sqlalchemy.orm.Session(db.get_local_engine()) as session:
+            added_wa = session.scalars(
+                sqlalchemy.select(model.WebAccount).where(
+                    model.WebAccount.email == added_email
+                )
+            ).first()
+            assert added_wa is not None
+            assert added_wa.cmeid == 200002
 
 
 def _add_second_account_for_alice() -> int:
@@ -309,6 +380,9 @@ def test_unlink_button_behavior() -> None:
     mock_mypage.store = ["RPG"]
     mock_mypage.member_type = "マンスリー"
     mock_account_instance.mypage.return_value = mock_mypage
+    mock_account_instance.get_user_info.return_value = feelpycle.api.UserInfoResponse(
+        cmeid=100001
+    )
 
     with unittest.mock.patch(
         "feelpycle.api.Account", return_value=mock_account_instance
@@ -378,6 +452,10 @@ def test_multiple_account_login_flow() -> None:
     mock_mypage.store = ["RPG"]
     mock_mypage.member_type = "マンスリー"
     mock_account_instance.mypage.return_value = mock_mypage
+    mock_account_instance.get_user_info.side_effect = [
+        feelpycle.api.UserInfoResponse(cmeid=100001),
+        feelpycle.api.UserInfoResponse(cmeid=100002),
+    ]
 
     instructor = feelpycle.api.Instructor(id=101, name="Anna")
     prog_search = feelpycle.api.ProgramSearch(id=1, name="BB2 MLN 2")
@@ -482,6 +560,19 @@ def test_multiple_account_login_flow() -> None:
         assert sub_unlink_btn.disabled is True
         assert "ログイン中のため解除できません" in (sub_unlink_btn.help or "")
 
+        # DB上の両アカウントにそれぞれの cmeid が保存されていること
+        with sqlalchemy.orm.Session(db.get_local_engine()) as session:
+            main_wa = session.scalars(
+                sqlalchemy.select(model.WebAccount).where(
+                    model.WebAccount.email == "alice@example.com"
+                )
+            ).first()
+            sub_wa = session.get(model.WebAccount, second_wa_id)
+            assert main_wa is not None
+            assert main_wa.cmeid == 100001
+            assert sub_wa is not None
+            assert sub_wa.cmeid == 100002
+
 
 def test_multiple_account_login_empty_password() -> None:
     second_wa_id = _add_second_account_for_alice()
@@ -498,6 +589,9 @@ def test_multiple_account_login_empty_password() -> None:
     mock_mypage.store = ["RPG"]
     mock_mypage.member_type = "マンスリー"
     mock_account_instance.mypage.return_value = mock_mypage
+    mock_account_instance.get_user_info.return_value = feelpycle.api.UserInfoResponse(
+        cmeid=100001
+    )
 
     with unittest.mock.patch(
         "feelpycle.api.Account", return_value=mock_account_instance
@@ -542,6 +636,9 @@ def test_multiple_account_login_invalid_password() -> None:
     mock_mypage.store = ["RPG"]
     mock_mypage.member_type = "マンスリー"
     mock_account_instance.mypage.return_value = mock_mypage
+    mock_account_instance.get_user_info.return_value = feelpycle.api.UserInfoResponse(
+        cmeid=100001
+    )
 
     with unittest.mock.patch(
         "feelpycle.api.Account", return_value=mock_account_instance
@@ -591,6 +688,9 @@ def test_edit_icon_behavior() -> None:
     mock_mypage.store = ["RPG"]
     mock_mypage.member_type = "マンスリー"
     mock_account_instance.mypage.return_value = mock_mypage
+    mock_account_instance.get_user_info.return_value = feelpycle.api.UserInfoResponse(
+        cmeid=100001
+    )
 
     with unittest.mock.patch(
         "feelpycle.api.Account", return_value=mock_account_instance

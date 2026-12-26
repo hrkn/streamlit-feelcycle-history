@@ -77,6 +77,22 @@ def test_web_account_relation(session: sqlalchemy.orm.Session) -> None:
     assert db_web_account.member.name == "田中次郎"
     assert len(db_web_account.member.web_accounts) == 1
     assert db_web_account.member.web_accounts[0].email == "jiro@example.com"
+    assert db_web_account.cmeid is None
+
+    # cmeid の保存・取得・更新を検証
+    db_web_account.cmeid = 123456
+    session.commit()
+    session.expire_all()
+    db_web_account_with_cmeid = session.scalars(stmt).first()
+    assert db_web_account_with_cmeid is not None
+    assert db_web_account_with_cmeid.cmeid == 123456
+
+    db_web_account_with_cmeid.cmeid = 654321
+    session.commit()
+    session.expire_all()
+    db_web_account_updated = session.scalars(stmt).first()
+    assert db_web_account_updated is not None
+    assert db_web_account_updated.cmeid == 654321
 
 
 def test_lesson_and_history(session: sqlalchemy.orm.Session) -> None:

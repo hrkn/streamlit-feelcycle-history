@@ -5,6 +5,9 @@ import urllib.parse
 from typing import Any
 
 # pyrefly: ignore [missing-import]
+import pyodide.ffi
+
+# pyrefly: ignore [missing-import]
 from workers import Response, WorkerEntrypoint
 
 SAFE_IDENTIFIER_REGEX = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -213,8 +216,12 @@ class Default(WorkerEntrypoint):
                     sql = q.get("sql")
                     params = q.get("params", [])
 
+                    bound_params = [
+                        pyodide.ffi.jsnull if p is None else p for p in params
+                    ]
+
                     # クエリの実行
-                    statement = env.DB.prepare(sql).bind(*params)
+                    statement = env.DB.prepare(sql).bind(*bound_params)
                     db_res = await statement.all()
 
                     # D1 Pythonバインディングのメタデータから変更行数を取得
@@ -241,7 +248,7 @@ class Default(WorkerEntrypoint):
                         # 結果が空で SELECT クエリの場合、カラム名を取得するために raw() を試みる
                         if sql.strip().upper().startswith("SELECT"):
                             try:
-                                stmt2 = env.DB.prepare(sql).bind(*params)
+                                stmt2 = env.DB.prepare(sql).bind(*bound_params)
                                 raw_res = await stmt2.raw({"columnNames": True})
                                 raw_res_py = (
                                     raw_res.to_py()

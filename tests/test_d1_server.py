@@ -94,3 +94,16 @@ def test_d1_server_export_with_valid_auth() -> None:
     data = res.json()
     assert data.get("success") is True
     assert "sql" in data.get("result", {})
+
+
+def test_d1_server_query_with_null_param() -> None:
+    # パラメータに None (NULL) を含めても D1_TYPE_ERROR にならず正常に実行できること
+    url = f"{BASE_URL}/accounts/{ACCOUNT_ID}/d1/database/{DATABASE_ID}/query"
+    payload = {"sql": "SELECT ? as val;", "params": [None]}
+    headers = {"Authorization": f"Bearer {VALID_TOKEN}"}
+    res = requests.post(url, headers=headers, json=payload, timeout=15.0)
+
+    assert res.status_code == 200
+    data = res.json()
+    assert data.get("success") is True
+    assert data["result"][0]["results"]["rows"] == [[None]]

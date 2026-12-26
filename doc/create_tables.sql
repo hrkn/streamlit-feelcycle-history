@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS web_accounts (
     email VARCHAR(50) NOT NULL UNIQUE,
     member_id INTEGER NOT NULL,
     icon VARCHAR(8) NOT NULL,
+    cmeid INTEGER,
     FOREIGN KEY (member_id) REFERENCES members (id)
 );
 

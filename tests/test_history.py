@@ -2115,3 +2115,71 @@ def test_fetch_and_save_monthly_history_deletes_removed_records(
         )
     ).all()
     assert len(wa1_dec_after) == 0
+
+
+def test_fetch_account_cmeid(caplog: pytest.LogCaptureFixture) -> None:
+    mock_account = unittest.mock.MagicMock()
+
+    # 正常系: int の cmeid
+    mock_account.get_user_info.return_value = feelpycle.api.UserInfoResponse(
+        cmeid=123456
+    )
+    assert history.fetch_account_cmeid(mock_account) == 123456
+
+    # cmeid が None
+    mock_account.get_user_info.return_value = feelpycle.api.UserInfoResponse(cmeid=None)
+    assert history.fetch_account_cmeid(mock_account) is None
+
+    # 例外発生時は警告ログを出して None を返す
+    mock_account.get_user_info.side_effect = RuntimeError("API error")
+    with caplog.at_level("WARNING"):
+        assert history.fetch_account_cmeid(mock_account) is None
+    assert "Failed to fetch user info from API" in caplog.text
+
+    # 不正な型 (str / bool) の場合は警告ログを出して None を返す
+    mock_account.get_user_info.side_effect = None
+    for invalid_value in ["123456", True]:
+        caplog.clear()
+        mock_account.get_user_info.return_value = unittest.mock.MagicMock(
+            cmeid=invalid_value
+        )
+        with caplog.at_level("WARNING"):
+            assert history.fetch_account_cmeid(mock_account) is None
+        assert "Unexpected cmeid type from API" in caplog.text
+
+
+def test_update_web_account_cmeid(
+    session: sqlalchemy.orm.Session, caplog: pytest.LogCaptureFixture
+) -> None:
+    member = model.Member(name="CMEID Test")
+    session.add(member)
+    session.flush()
+    wa = model.WebAccount(email="cmeid@example.com", member_id=member.id, icon="🚴")
+    session.add(wa)
+    session.commit()
+
+    # cmeid が None の場合は更新しない
+    assert history.update_web_account_cmeid(wa.id, None, session) is False
+    session.refresh(wa)
+    assert wa.cmeid is None
+
+    # 存在しない web_account_id の場合は警告ログを出して False
+    with caplog.at_level("WARNING"):
+        assert history.update_web_account_cmeid(999999, 123456, session) is False
+    assert "not found while updating cmeid" in caplog.text
+
+    # 初回設定 (None -> 123456)
+    assert history.update_web_account_cmeid(wa.id, 123456, session) is True
+    session.refresh(wa)
+    assert wa.cmeid == 123456
+
+    # 同一値の再設定は更新しない
+    assert history.update_web_account_cmeid(wa.id, 123456, session) is False
+
+    # 値変更 (123456 -> 999999) は上書きして警告ログを出力する
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        assert history.update_web_account_cmeid(wa.id, 999999, session) is True
+    session.refresh(wa)
+    assert wa.cmeid == 999999
+    assert "cmeid changed for web_account_id=" in caplog.text

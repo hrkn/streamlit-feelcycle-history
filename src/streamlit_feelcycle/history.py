@@ -1079,3 +1079,53 @@ def update_lesson_history_excluded(
 
     history_record.is_excluded = is_excluded
     session.commit()
+
+
+def fetch_account_cmeid(account: feelpycle.api.Account) -> typing.Optional[int]:
+    """Feelcycle APIからユーザ情報を取得し、cmeidを返す。"""
+    try:
+        user_info = account.get_user_info()
+    except Exception as e:
+        LOGGER.warning(f"Failed to fetch user info from API: {e}")
+        return None
+
+    cmeid = getattr(user_info, "cmeid", None)
+    if cmeid is None:
+        return None
+    if isinstance(cmeid, int) and not isinstance(cmeid, bool):
+        return cmeid
+
+    LOGGER.warning(f"Unexpected cmeid type from API: {type(cmeid).__name__}")
+    return None
+
+
+def update_web_account_cmeid(
+    web_account_id: int,
+    cmeid: typing.Optional[int],
+    session: sqlalchemy.orm.Session,
+) -> bool:
+    """指定されたWebアカウントのcmeidを更新する。
+
+    実際にDBが更新された場合は True、変更不要または更新不可の場合は False を返す。
+    """
+    if cmeid is None:
+        return False
+
+    account = session.get(model.WebAccount, web_account_id)
+    if account is None:
+        LOGGER.warning(
+            f"WebAccount with id {web_account_id} not found while updating cmeid."
+        )
+        return False
+
+    if account.cmeid == cmeid:
+        return False
+
+    if account.cmeid is not None:
+        LOGGER.warning(
+            f"cmeid changed for web_account_id={web_account_id}: {account.cmeid} -> {cmeid}"
+        )
+
+    account.cmeid = cmeid
+    session.commit()
+    return True

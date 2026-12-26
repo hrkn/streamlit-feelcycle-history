@@ -215,6 +215,7 @@ def show_add_account_dialog(target_member_id: int) -> None:
 
         add_account = feelpycle.api.Account()
         if add_account.login(id=new_email, password=new_password):
+            cmeid = history.fetch_account_cmeid(add_account)
             with sqlalchemy.orm.Session(database.local_engine) as session:
                 stmt = sqlalchemy.select(model.WebAccount).where(
                     model.WebAccount.email == new_email
@@ -228,6 +229,7 @@ def show_add_account_dialog(target_member_id: int) -> None:
                     email=new_email,
                     member_id=target_member_id,
                     icon=selected_icon,
+                    cmeid=cmeid,
                 )
                 session.add(new_wa)
                 session.commit()
@@ -288,6 +290,7 @@ def show_login_account_dialog(web_account_id: int, email: str) -> None:
 
         target_account = feelpycle.api.Account()
         if target_account.login(id=email, password=password):
+            cmeid = history.fetch_account_cmeid(target_account)
             if "accounts" not in st.session_state:
                 st.session_state.accounts = {}
             st.session_state.accounts[email] = target_account
@@ -304,6 +307,7 @@ def show_login_account_dialog(web_account_id: int, email: str) -> None:
                 )
 
             with sqlalchemy.orm.Session(database.local_engine) as session:
+                history.update_web_account_cmeid(web_account_id, cmeid, session)
                 sync_result = history.sync_all_histories(
                     target_account,
                     web_account_id,
@@ -555,6 +559,7 @@ if not st.session_state.logged_in:
                     member_name = mypage_info.member_name
                     store_list = mypage_info.store
                     member_plan = mypage_info.member_type
+                    cmeid = history.fetch_account_cmeid(account)
 
                     # データベースに登録があるかチェック
                     with sqlalchemy.orm.Session(database.local_engine) as session:
@@ -574,14 +579,20 @@ if not st.session_state.logged_in:
                                 email=email_input,
                                 member_id=member.id,
                                 icon="🚴",
+                                cmeid=cmeid,
                             )
                             session.add(web_account)
                             session.commit()
                             current_name = member_name
+                            web_account_id = web_account.id
+                            member_id = web_account.member_id
                         else:
                             current_name = web_account.member.name
-                        web_account_id = web_account.id
-                        member_id = web_account.member_id
+                            web_account_id = web_account.id
+                            member_id = web_account.member_id
+                            history.update_web_account_cmeid(
+                                web_account_id, cmeid, session
+                            )
 
                     st.session_state.logged_in = True
                     st.session_state.email = email_input

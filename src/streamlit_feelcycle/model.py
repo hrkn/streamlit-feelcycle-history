@@ -44,6 +44,9 @@ class WebAccount(Base):
     icon: sqlalchemy.orm.Mapped[str] = sqlalchemy.orm.mapped_column(
         sqlalchemy.String(8), nullable=False, default="🚴"
     )
+    cmeid: sqlalchemy.orm.Mapped[typing.Optional[int]] = sqlalchemy.orm.mapped_column(
+        nullable=True
+    )
 
     # Relationships
     member: sqlalchemy.orm.Mapped["Member"] = sqlalchemy.orm.relationship(
